@@ -34,6 +34,7 @@ import com.pockyl.diegesis.impl.client.ClientStation;
 import com.pockyl.diegesis.impl.client.ClientStations;
 import com.pockyl.diegesis.impl.client.focus.FocusController;
 import com.pockyl.diegesis.impl.client.focus.FocusInput;
+import com.pockyl.diegesis.impl.client.hands.Hands;
 import com.pockyl.diegesis.impl.client.scene.NodeInstance;
 import com.pockyl.diegesis.impl.network.BodyState;
 import com.pockyl.diegesis.impl.network.Packets;
@@ -336,7 +337,7 @@ public final class BodyAnimator {
 
     /** The station worked at by tracked hands (VR, the camera not flown to it), or null. */
     private static ClientStation handStation(FocusController focus) {
-        if (!com.pockyl.diegesis.impl.client.hands.Hands.isActive() || focus.isActive()) {
+        if (!Hands.isActive() || focus.isActive()) {
             return null;
         }
         ClientStation station = com.pockyl.diegesis.impl.client.hands.HandsSession.station();
@@ -881,6 +882,11 @@ public final class BodyAnimator {
     /** The animation of {@code entity}'s model, or null when it is drawn as the game draws it. */
     public BodyAnimation of(Entity entity) {
         if (animations.isEmpty() || !(entity instanceof Player)) {
+            return null;
+        }
+        // Vivecraft already positions and poses the local tracked body. Keep the station animation for sharing its state,
+        // but do not use its render offset, model pose or item layers for that body.
+        if (entity instanceof LocalPlayer && Hands.isTracking()) {
             return null;
         }
         BodyAnimation animation = animations.get(entity.getUUID());
