@@ -1,6 +1,7 @@
 package com.pockyl.diegesis.mixin.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.layers.ItemInHandLayer;
 import net.minecraft.world.InteractionHand;
@@ -16,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import com.pockyl.diegesis.impl.client.ClientStations;
 import com.pockyl.diegesis.impl.client.body.BodyAnimator;
+import com.pockyl.diegesis.impl.client.hands.Hands;
 
 /**
  * A player working at a station has their hands free for it: what they held when they came is put away from the model's hands
@@ -69,6 +71,10 @@ abstract class ItemInHandLayerMixin {
     private void diegesis$handsFreeAtStation(PoseStack poseStack, MultiBufferSource buffer, int packedLight, LivingEntity entity,
             float limbSwing, float limbSwingAmount, float partialTicks, float ageInTicks, float netHeadYaw, float headPitch,
             CallbackInfo ci) {
+        if (entity == Minecraft.getInstance().player && Hands.isActive() && !Hands.isPaused()) {
+            // The held-item renderer decides from the actual VR grips, including in Show Player Model.
+            return;
+        }
         BodyAnimator animator = BodyAnimator.get();
         if (animator.holdsForPuppet(entity)) {
             for (HumanoidArm side : HumanoidArm.values()) {

@@ -4,6 +4,9 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import com.pockyl.diegesis.api.client.HandFeel;
@@ -13,6 +16,7 @@ import com.pockyl.diegesis.api.station.Authority;
 import com.pockyl.diegesis.impl.client.ClientStation;
 import com.pockyl.diegesis.impl.client.DiegesisClientRuntime;
 import com.pockyl.diegesis.impl.client.scene.NodeInstance;
+import com.pockyl.diegesis.impl.client.vr.VrSupport;
 import com.pockyl.diegesis.impl.network.Packets;
 import com.pockyl.diegesis.platform.ClientPlatform;
 
@@ -21,8 +25,8 @@ import java.util.Map;
 
 /**
  * The station a player with tracked hands works at. Nothing of the mouse's way of working happens: the camera stays in
- * the head, no screen opens, the HUD stays, the player walks about. The station opens when a hand comes to its block
- * (or by a use), and shuts when the player has walked away from it.
+ * the head, no screen opens, and the HUD stays. A station opens when the player approaches it, brings a hand to its block,
+ * or uses it, and closes when the player walks away.
  */
 public final class HandsSession {
     /** A hand this near a station's block opens it, in blocks from the palm to the block's box. */
@@ -335,7 +339,7 @@ public final class HandsSession {
         org.joml.Vector3f direction = toStation.transformDirection(along != null ? along : pose.direction()).normalize();
         net.minecraft.world.item.ItemStack held = HandProps.heldStack(hand);
         return java.util.Optional.of(new com.pockyl.diegesis.api.client.TrackedHand(palm, direction,
-                held.isEmpty() ? player.getItemInHand(hand) : held, Hands.isClosed(hand)));
+                held.isEmpty() ? HandProps.equippedStack(player, hand) : held, Hands.isClosed(hand)));
     }
 
     /** The hand that has a thing in its fist is the working one; the main hand with what the player holds otherwise. */
@@ -756,7 +760,7 @@ public final class HandsSession {
             boolean closed = Hands.isClosed(hand);
             boolean shut = closed && !WAS_CLOSED[hand.ordinal()];
             WAS_CLOSED[hand.ordinal()] = closed;
-            if (!shut || pose == null || HandProps.holds(hand) || HandProps.passes(hand) || HandTray.isAtStack(hand)) {
+            if (!shut || pose == null || HandProps.holds(hand) || HandProps.passes(hand) || HandTray.hasStackAt(player, pose)) {
                 continue;
             }
             pointing = hand;
@@ -826,7 +830,8 @@ public final class HandsSession {
                 HELD[hand.ordinal()] = carry;
                 OUT.put(carry.carried(), touch.station());
                 PUT_ASIDE.put(carry.carried(), touch.station());
-            } else if (hand == InteractionHand.MAIN_HAND && HandItems.lay(touch.station(), touch.node(), player)) {
+            } else if (hand == InteractionHand.MAIN_HAND && !HandProps.stowsEquipment(hand)
+                    && HandItems.lay(touch.station(), touch.node(), player)) {
                 felt = HandFeel.THUD;
             } else if (!takeIntoFist(touch, player, hand, pose)) {
                 // Nothing of items there: the node hears a click, as from an empty cursor.
@@ -1005,10 +1010,14 @@ public final class HandsSession {
                 WAS_CLOSED[hand.ordinal()] = hand != carriedOver && Hands.isClosed(hand);
             }
         }
-        if (player == null || !Hands.isActive() || Minecraft.getInstance().screen != null) {
+        if (player == null || !player.isAlive() || !Hands.isActive() || paused) {
             return;
         }
-        if (station != null && confirmed && canGroup(station.type())) {
+        if (station == null) {
+            if (steppedOver(player)) {
+                return;
+            }
+        } else if (confirmed && canGroup(station.type())) {
             if (--joinIn <= 0) {
                 joinIn = JOIN_EVERY;
                 joinNear(player);
@@ -1016,7 +1025,7 @@ public final class HandsSession {
             if (wakeByCarrying(player)) {
                 return;
             }
-        } else if (station != null && confirmed && steppedOver(player)) {
+        } else if (confirmed && steppedOver(player)) {
             return;
         }
         // A hand at a station's block opens it. With a station open already nothing opens by a hand merely being near: kitchens
@@ -1127,13 +1136,11 @@ public final class HandsSession {
     }
 
     /**
-     * The player stepped over to another station and faces it: it opens, as walking up to a counter's other end does. Not
-     * while they work at the open one (a hand holding a thing of it, at the board, at the book or at a node of it), and only
-     * once they have stood so for a moment, well nearer to the other block: two stations side by side
-     * do not flicker, and a step back is needed to come back.
+     * Opens the station the player approaches and faces once they have stood there for a moment. When another station is
+     * already open, its work takes priority until the player steps well away towards a different block.
      */
     private static boolean steppedOver(LocalPlayer player) {
-        BlockPos to = isWorking() ? null : standsAt(player);
+        BlockPos to = station != null && isWorking() ? null : standsAt(player);
         if (to == null || !to.equals(steppingTo)) {
             steppingTo = to;
             steppingFor = 0;
@@ -1147,21 +1154,30 @@ public final class HandsSession {
         return DiegesisClientRuntime.openByHand(player, to);
     }
 
-    /** The other station's block the player stands at and faces, well nearer than the open one's, or null. */
+    /** The nearest station the player stands at and faces, or null. */
     private static BlockPos standsAt(LocalPlayer player) {
         Vec3 eye = player.getEyePosition();
-        Vec3 look = Vec3.directionFromRotation(0.0F, player.getYRot());
+        VrSupport.Head head = VrSupport.head();
+        Vec3 headsetLook = head == null ? Vec3.ZERO : new Vec3(head.forward().x, 0.0, head.forward().z).normalize();
+        Vec3 look = headsetLook.lengthSqr() > 0.0 ? headsetLook : Vec3.directionFromRotation(0.0F, player.getYRot());
         BlockPos best = null;
-        double bestDistance = Math.min(STEP_WITHIN, level(eye, station.pos()) - STEP_NEARER);
+        double bestDistance = station == null ? STEP_WITHIN : Math.min(STEP_WITHIN, level(eye, station.pos()) - STEP_NEARER);
         BlockPos feet = player.blockPosition();
         for (BlockPos pos : BlockPos.betweenClosed(feet.offset(-2, -1, -2), feet.offset(2, 2, 2))) {
             double distance = level(eye, pos);
-            if (distance >= bestDistance || pos.equals(station.pos()) || REFUSED.containsKey(pos)) {
+            if (distance >= bestDistance || station != null && pos.equals(station.pos()) || REFUSED.containsKey(pos)) {
                 continue;
             }
             Vec3 towards = new Vec3(pos.getX() + 0.5 - eye.x, 0.0, pos.getZ() + 0.5 - eye.z);
             if (distance > 0.5 && towards.normalize().dot(look) < STEP_FACING || !DiegesisClientRuntime.opensByHand(player, pos)) {
                 continue;
+            }
+            if (station == null) {
+                BlockHitResult sight = player.level().clip(new ClipContext(eye, Vec3.atCenterOf(pos),
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
+                if (sight.getType() == HitResult.Type.BLOCK && !sight.getBlockPos().equals(pos)) {
+                    continue;
+                }
             }
             best = pos.immutable();
             bestDistance = distance;

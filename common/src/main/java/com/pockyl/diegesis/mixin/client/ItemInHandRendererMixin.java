@@ -1,11 +1,17 @@
 package com.pockyl.diegesis.mixin.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.pockyl.diegesis.impl.client.hands.HandProps;
+import com.pockyl.diegesis.impl.client.hands.Hands;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.ItemInHandRenderer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -35,7 +41,7 @@ abstract class ItemInHandRendererMixin {
         mainHandHeight = Math.min(mainHandHeight, shown);
         offHandHeight = Math.min(offHandHeight, shown);
         // A hand in a motion is drawn by it; what it holds then comes up into view as it does when it changes.
-        LocalPlayer player = net.minecraft.client.Minecraft.getInstance().player;
+        LocalPlayer player = Minecraft.getInstance().player;
         if (Motions.get().lowers(player, InteractionHand.MAIN_HAND)) {
             mainHandHeight = 0.0F;
         }
@@ -77,13 +83,22 @@ abstract class ItemInHandRendererMixin {
         return Motions.get().stillsSwing(player) ? 0.0F : swing;
     }
 
-    /**
-     * Tracked hands at a station hold nothing of the hotbar: Vivecraft draws each controller's item through this method, and the
-     * selected stack (or the off hand's, which is never moved aside) stayed in the hand while things were taken in the fist.
-     */
-    @ModifyVariable(method = "renderArmWithItem", at = @At("HEAD"), argsOnly = true, ordinal = 0, require = 0)
-    private ItemStack diegesis$emptyHandsAtStation(ItemStack stack) {
-        return !stack.isEmpty() && com.pockyl.diegesis.impl.client.hands.HandsSession.station() != null
-                && com.pockyl.diegesis.impl.client.hands.Hands.isActive() ? ItemStack.EMPTY : stack;
+    @Inject(method = "renderItem", at = @At("HEAD"), cancellable = true)
+    private void diegesis$propInHand(LivingEntity entity, ItemStack stack, ItemDisplayContext context, boolean leftHand,
+            PoseStack pose, MultiBufferSource buffers, int light, CallbackInfo ci) {
+        if (entity == null || entity != Minecraft.getInstance().player || !Hands.isActive()) {
+            return;
+        }
+        HumanoidArm arm = switch (context) {
+            case FIRST_PERSON_LEFT_HAND, THIRD_PERSON_LEFT_HAND -> HumanoidArm.LEFT;
+            case FIRST_PERSON_RIGHT_HAND, THIRD_PERSON_RIGHT_HAND -> HumanoidArm.RIGHT;
+            default -> null;
+        };
+        if (arm != null) {
+            InteractionHand hand = arm == entity.getMainArm() ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
+            if (HandProps.stowsEquipment(hand)) {
+                ci.cancel();
+            }
+        }
     }
 }

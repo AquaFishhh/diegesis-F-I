@@ -19,6 +19,7 @@ import com.pockyl.diegesis.api.station.StationType;
 import com.pockyl.diegesis.impl.StationRegistry;
 import com.pockyl.diegesis.impl.SubLevels;
 import com.pockyl.diegesis.impl.client.focus.FocusController;
+import com.pockyl.diegesis.impl.client.hands.HandProps;
 import com.pockyl.diegesis.impl.client.menu.MenuSession;
 import com.pockyl.diegesis.impl.network.DiegesisNetwork;
 import com.pockyl.diegesis.impl.network.Packets;
@@ -68,6 +69,9 @@ public final class DiegesisClientRuntime {
     public static InteractionResult beforeUseBlock(LocalPlayer player, InteractionHand hand, BlockHitResult hit) {
         dropUsePacket = false;
         useReachedStations = false;
+        if (!usingForMenu && HandProps.stowsEquipment(hand)) {
+            return InteractionResult.CONSUME;
+        }
         if (usingForMenu || hand != InteractionHand.MAIN_HAND || StationRegistry.isEmpty()) {
             return null;
         }
@@ -449,6 +453,9 @@ public final class DiegesisClientRuntime {
      * use does not run and no packet goes out), or null to let it go on.
      */
     public static InteractionResult onUseItem(LocalPlayer player, InteractionHand hand) {
+        if (HandProps.stowsEquipment(hand)) {
+            return InteractionResult.CONSUME;
+        }
         if (!StationRegistry.hasHeld()) {
             return null;
         }

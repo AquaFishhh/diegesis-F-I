@@ -176,14 +176,14 @@ final class HandPull {
     private static void pull(LocalPlayer player, InteractionHand hand, Aim aim) {
         boolean started;
         if (aim.slot >= 0) {
-            started = HandProps.pull(player, hand, aim.slot, 1, aim.at);
+            started = HandProps.pull(player, hand, aim.slot, 1, aim.at, true);
         } else if (aim.lying != null) {
             started = HandProps.pullLying(hand, aim.lying);
         } else {
             // Out of the station into the inventory first, as a grip at the slot takes it; what it took then flies to the hand.
             ItemStack before = HandItems.itemAtNode(aim.station, aim.node);
             int slot = before.isEmpty() || !HandsSession.isAt(aim.station) ? -1 : HandItems.takeInto(aim.station, aim.node, player);
-            started = slot >= 0 && HandProps.pull(player, hand, slot, HandItems.lastTaken, aim.at);
+            started = slot >= 0 && HandProps.pull(player, hand, slot, HandItems.lastTaken, aim.at, false);
         }
         if (started) {
             Hands.feel(hand, HandFeel.TICK);

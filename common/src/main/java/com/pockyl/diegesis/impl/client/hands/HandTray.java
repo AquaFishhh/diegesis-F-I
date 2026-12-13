@@ -32,8 +32,7 @@ import com.pockyl.diegesis.impl.client.vr.VrSupport;
  * worked part of the station (a furnace on the floor), it swings round the body to the side away from the station.
  * <p>
  * The slot a hand is at is lit. A grip at a stack takes one of it into the fist ({@link HandProps}); an item let go at the
- * board is back in its stack, or in the cell it is let go at. The hand itself is empty at a station: the selected slot goes
- * over to an empty one of the hotbar for as long as it is open.
+ * board is back in its stack, or in the cell it is let go at. The hotbar selection stays under the player's control.
  */
 public final class HandTray {
     private static final int COLUMNS = 9;
@@ -147,8 +146,7 @@ public final class HandTray {
     /** The slot a hand points at from afar to pull its stack to it ({@link HandPull}), lit as where a hand is; -1 for none. */
     static int aimed = -1;
     private static final Quaternionf FACING = new Quaternionf();
-    /** The slot that was selected before the station emptied the hand; -1 when it did not. */
-    private static int selectedBefore = -1;
+    /** The inventory cell under each hand; -1 for no stack. */
     private static final int[] AT = {-1, -1};
     /** For how many ticks a stack has been on the cursor, which tracked hands do not have. */
     private static int cursorFullFor;
@@ -205,6 +203,11 @@ public final class HandTray {
         return AT[hand.ordinal()] >= 0;
     }
 
+    /** Whether the palm is on a stack right now, including when it moved there since the last tray tick. */
+    public static boolean hasStackAt(LocalPlayer player, HandPose pose) {
+        return pose != null && slotAt(player, pose.position()) >= 0;
+    }
+
     /** End of every client tick: the board comes with the stations open and goes with the last of them. */
     public static void tick() {
         LocalPlayer player = Minecraft.getInstance().player;
@@ -214,10 +217,7 @@ public final class HandTray {
         // game is open over the world: that screen has the inventory then; the board keeps its place for when it is closed.
         boolean paused = Hands.isPaused();
         if (player == null || station == null || paused) {
-            if (shownFor != null) {
-                shownFor = null;
-                giveBackSelected(player);
-            }
+            shownFor = null;
             if (!paused) {
                 placed = false;
             }
@@ -247,7 +247,6 @@ public final class HandTray {
                 swingAside(player, station);
             }
         }
-        emptyHand(player, station);
         // Never at once: a laying has the stack on the cursor for the length of its own clicks, and the server's word comes after.
         cursorFullFor = player.containerMenu.getCarried().isEmpty() || !HandsSession.isAt(station) ? 0 : cursorFullFor + 1;
         if (cursorFullFor >= 3) {
@@ -545,30 +544,6 @@ public final class HandTray {
         return STEP * scale;
     }
 
-    /** With a stack in the hand at a station the hand could not be closed on anything else: an empty hotbar slot is selected instead. */
-    private static void emptyHand(LocalPlayer player, ClientStation station) {
-        Inventory inventory = player.getInventory();
-        if (inventory.getSelected().isEmpty()) {
-            return;
-        }
-        for (int slot = 0; slot < Inventory.getSelectionSize(); slot++) {
-            if (inventory.getItem(slot).isEmpty() && slot != station.lockedSlot()) {
-                if (selectedBefore < 0) {
-                    selectedBefore = inventory.selected;
-                }
-                inventory.selected = slot;
-                return;
-            }
-        }
-    }
-
-    private static void giveBackSelected(LocalPlayer player) {
-        if (player != null && selectedBefore >= 0 && player.getInventory().getSelected().isEmpty()) {
-            player.getInventory().selected = selectedBefore;
-        }
-        selectedBefore = -1;
-    }
-
     /** Where the stack of an inventory slot hangs, in the world. */
     static Vec3 placeOf(int slot) {
         int column = slot % COLUMNS;
@@ -797,8 +772,8 @@ public final class HandTray {
         LocalPlayer player = Minecraft.getInstance().player;
         Vec3 eye = player == null ? middle : player.getEyePosition();
         return isHidden() ? "tray none" : String.format(java.util.Locale.ROOT,
-                "tray at %.2f %.2f %.2f (from eyes: %.2f along, %.2f down) heading %.0f swing %.0f%s slot0 %s slot9 %s selectedBefore=%d",
+                "tray at %.2f %.2f %.2f (from eyes: %.2f along, %.2f down) heading %.0f swing %.0f%s slot0 %s slot9 %s",
                 middle.x, middle.y, middle.z, Math.hypot(middle.x - eye.x, middle.z - eye.z), eye.y - middle.y, Math.toDegrees(heading),
-                Math.toDegrees(swing), turning ? " turning" : "", placeOf(0), placeOf(9), selectedBefore);
+                Math.toDegrees(swing), turning ? " turning" : "", placeOf(0), placeOf(9));
     }
 }

@@ -353,7 +353,8 @@ public final class StationManager {
     /** Items thrown by a tracked hand came to lie: they leave the player's stack and lie there as a dropped item. */
     private void dropAt(ServerPlayer player, Packets.DropAt drop) {
         Vec3 at = new Vec3(drop.x(), drop.y(), drop.z());
-        if (player.isSpectator() || !player.isAlive() || drop.slot() < 0 || drop.slot() >= Inventory.INVENTORY_SIZE || drop.count() <= 0
+        if (player.isSpectator() || !player.isAlive() || drop.slot() < 0 || drop.count() <= 0
+                || (drop.slot() >= Inventory.INVENTORY_SIZE && drop.slot() != Inventory.SLOT_OFFHAND)
                 || !(at.distanceToSqr(player.position()) <= DROP_WITHIN * DROP_WITHIN) || !player.level().isLoaded(BlockPos.containing(at))) {
             return;
         }

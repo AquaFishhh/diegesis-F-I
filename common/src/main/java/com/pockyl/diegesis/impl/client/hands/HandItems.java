@@ -217,7 +217,7 @@ final class HandItems {
         boolean whole = count >= source.getCount();
         boolean same = ItemStack.isSameItemSameComponents(source, target);
         if (from == to || source.isEmpty() || !player.containerMenu.getCarried().isEmpty() || from == station.lockedSlot()
-                || to == station.lockedSlot() || !target.isEmpty() && !same && !whole
+                || to == station.lockedSlot() || !target.isEmpty() && !same && (!whole || HandProps.out(to) > 0)
                 || same && target.getCount() >= target.getMaxStackSize()) {
             return false;
         }

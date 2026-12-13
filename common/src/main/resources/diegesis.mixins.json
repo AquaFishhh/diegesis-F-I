@@ -42,7 +42,8 @@
     "client.SodiumWorldSliceMixin",
     "client.SpatialGuiMixin",
     "client.TextureSheetParticleGpuMixin",
-    "client.VivecraftHandPlaceMixin"
+    "client.VivecraftHandPlaceMixin",
+    "client.VivecraftHotbarPriorityMixin"
   ],
   "injectors": {
     "defaultRequire": 1

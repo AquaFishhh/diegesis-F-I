@@ -117,6 +117,10 @@ public final class HandProps {
     private static final Expected[] EXPECTED = new Expected[InteractionHand.values().length];
     private static ClientLevel level;
 
+    public static boolean reservesSlot(int slot) {
+        return out(slot) > 0;
+    }
+
     /** A stack on its way from the server into the inventory, to be held by the fist that took it: the inventory before it. */
     private static final class Expected {
         final ItemStack stack;
@@ -144,6 +148,7 @@ public final class HandProps {
         final Quaternionf inHand = new Quaternionf(IN_FIST);
         final Vector3f offHand = new Vector3f();
         final Vector3f spinAxis = new Vector3f(1.0F, 0.0F, 0.0F);
+        boolean fromTray;
         float spin;
         /** The hand it is in; null when it flies or lies. */
         InteractionHand holder;
@@ -207,12 +212,30 @@ public final class HandProps {
         return false;
     }
 
+    /** Inventory-board grips put the player's equipped items away for both hands until the last such grip opens. */
+    public static boolean stowsEquipment(InteractionHand hand) {
+        if (!Hands.isActive() || Hands.isPaused()) {
+            return false;
+        }
+        for (Prop prop : PROPS) {
+            if (prop.holder != null && (prop.fromTray || prop.holder == hand)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The equipped stack available to the hand, without any item it is carrying as a prop. */
+    public static ItemStack equippedStack(LocalPlayer player, InteractionHand hand) {
+        return stowsEquipment(hand) ? ItemStack.EMPTY : player.getItemInHand(hand);
+    }
+
     /** Whether a grip of the hand would catch or take an item now: what makes the grip the stations' and not the game's. */
     public static boolean wants(InteractionHand hand) {
         LocalPlayer player = Minecraft.getInstance().player;
         HandPose pose = Hands.pose(hand);
         return player != null && pose != null && (nearest(pose.position()) != null || passed(hand, pose.position()) != null
-                || source(player, hand, pose) >= 0);
+                || traySlot(player, pose) >= 0);
     }
 
     public static int count() {
@@ -289,23 +312,11 @@ public final class HandProps {
         HandPull.tick(player);
         HandBelt.tick(player);
         glow();
-        Iterator<Prop> iterator = PROPS.iterator();
         int[] out = new int[player.getInventory().getContainerSize()];
+        PROPS.removeIf(prop -> !stillInInventory(player, prop, out));
+        Iterator<Prop> iterator = PROPS.iterator();
         while (iterator.hasNext()) {
             Prop prop = iterator.next();
-            given(player, prop);
-            ItemStack inSlot = player.getInventory().getItem(prop.slot);
-            if (prop.holder != null && prop.tipped && !inSlot.isEmpty() && !ItemStack.isSameItemSameComponents(inSlot, prop.stack)
-                    && pours(prop.stack)) {
-                // Poured out: what the server made of it (an empty bucket, a glass bottle) is what the fist holds now.
-                prop.stack = inSlot.copyWithCount(1);
-            }
-            // Still one of that stack: the stack gone, changed or grown smaller than what is out of it, it is no more.
-            if (!ItemStack.isSameItemSameComponents(inSlot, prop.stack) || (out[prop.slot] += prop.stack.getCount()) > inSlot.getCount()
-                    || prop.position.distanceTo(player.position()) > GONE_BEYOND) {
-                iterator.remove();
-                continue;
-            }
             prop.before = prop.position;
             if (prop.holder != null) {
                 held(player, prop);
@@ -318,12 +329,42 @@ public final class HandProps {
         }
     }
 
+    private static boolean stillInInventory(LocalPlayer player, Prop prop, int[] reserved) {
+        given(player, prop);
+        ItemStack inSlot = player.getInventory().getItem(prop.slot);
+        if (prop.holder != null && prop.tipped && !inSlot.isEmpty() && !ItemStack.isSameItemSameComponents(inSlot, prop.stack)
+                && pours(prop.stack)) {
+            // Poured out: what the server made of it (an empty bucket, a glass bottle) is what the fist holds now.
+            prop.stack = inSlot.copyWithCount(1);
+        }
+        // Check all reservations before either hand can place or drop part of a shared stack this tick.
+        if (!ItemStack.isSameItemSameComponents(inSlot, prop.stack)
+                || prop.holder == null && prop.position.distanceTo(player.position()) > GONE_BEYOND
+                || reserved[prop.slot] + prop.stack.getCount() > inSlot.getCount()) {
+            return false;
+        }
+        reserved[prop.slot] += prop.stack.getCount();
+        return true;
+    }
+
     /**
-     * A grip in the air: takes over what the other hand holds there, else catches the nearest item thing, else takes one out
-     * of the stack the player holds. What is taken over or caught keeps its turn and place against the new fist, so passing a
-     * thing from hand to hand is how it is turned about.
+     * At an inventory cell, take from that stack even if the other hand is there too. Away from the board a grip can take
+     * from the belt, pass a held thing from hand to hand, or catch a loose thing.
      */
     private static void grip(LocalPlayer player, InteractionHand hand, HandPose pose) {
+        int slot = traySlot(player, pose);
+        if (slot >= 0) {
+            ItemStack one = player.getInventory().getItem(slot).copyWithCount(1);
+            Prop prop = new Prop(one, slot, pose.position(), hand);
+            prop.fromTray = true;
+            PROPS.add(prop);
+            Hands.feel(hand, HandFeel.POP);
+            return;
+        }
+        if (HandTray.isAt(pose.position())) {
+            // An empty cell belongs to the board too: gripping it cannot take the other hand's item.
+            return;
+        }
         HandBelt.Hung hung = HandBelt.take(player, pose.position());
         if (hung != null) {
             // Taken off the belt: out of its slot into the fist, as from the board.
@@ -349,19 +390,13 @@ public final class HandProps {
             Hands.feel(hand, HandFeel.POP);
             return;
         }
-        int slot = source(player, hand, pose);
-        if (slot >= 0) {
-            ItemStack one = player.getInventory().getItem(slot).copyWithCount(1);
-            PROPS.add(new Prop(one, slot, pose.position(), hand));
-            Hands.feel(hand, HandFeel.POP);
-        }
     }
 
     /**
      * The inventory slot a grip of the hand takes one item from, or -1: the stack of the station's inventory board the hand is
      * at ({@link HandTray}), while it has more than is out of it already.
      */
-    private static int source(LocalPlayer player, InteractionHand hand, HandPose pose) {
+    private static int traySlot(LocalPlayer player, HandPose pose) {
         if (!player.containerMenu.getCarried().isEmpty()) {
             return -1;
         }
@@ -1016,13 +1051,14 @@ public final class HandProps {
      * Pulls to the hand {@code count} of the inventory slot's stack, from {@code from} in the world (a stack of the board, or
      * what the hand just took out of the station from afar). False when there is none of it to show.
      */
-    static boolean pull(LocalPlayer player, InteractionHand hand, int slot, int count, Vec3 from) {
+    static boolean pull(LocalPlayer player, InteractionHand hand, int slot, int count, Vec3 from, boolean fromTray) {
         ItemStack stack = player.getInventory().getItem(slot);
         int shown = Math.min(count, stack.getCount() - out(slot));
         if (stack.isEmpty() || shown <= 0 || holds(hand)) {
             return false;
         }
         Prop prop = new Prop(stack.copyWithCount(shown), slot, from, null);
+        prop.fromTray = fromTray;
         prop.atSource = false;
         startPull(prop, hand);
         PROPS.add(prop);
